@@ -29,6 +29,7 @@ public interface PieceGlyphs {
      * FEN letters: uppercase for white, lowercase for black, {@code .} for an
      * empty square. This is the look the course starts with.
      */
+
     PieceGlyphs LETTERS = piece ->
             piece == null ? "." : String.valueOf(piece.symbol());
 

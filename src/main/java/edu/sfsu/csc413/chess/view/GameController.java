@@ -86,9 +86,6 @@ public class GameController {
             if (game.undoLastMove().isEmpty()){
                 view.showMessage("Nothing to undo.");
             }
-            else{
-                game.undoLastMove();
-            }
             view.render(game);
         }
         else if (action instanceof PlayerAction.ShowMoves){
@@ -97,7 +94,7 @@ public class GameController {
             for (Move move : moveList){
                 moveListString += move.toString() + " ";
             }
-            System.out.println(moveListString);
+            view.showMessage(moveListString);
             view.render(game);
 
         }
