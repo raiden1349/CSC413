@@ -8,6 +8,8 @@ import edu.sfsu.csc413.chess.factory.BoardFactory;
 import edu.sfsu.csc413.chess.model.Board;
 import edu.sfsu.csc413.chess.model.Color;
 import edu.sfsu.csc413.chess.model.Move;
+import edu.sfsu.csc413.chess.model.PieceType;
+import edu.sfsu.csc413.chess.model.Position;
 
 /**
  * One game of chess: the board, whose turn it is, and the moves played so far.
@@ -18,8 +20,8 @@ import edu.sfsu.csc413.chess.model.Move;
  * will let us swap the console for a graphical UI later without changing a
  * line of the rules.
  *
- * <p>{@code Game} is built by composition: it <em>has</em> a board, a history,
- * and a side to move, and it owns all three. Nothing else holds them.
+ * <p>{@code Game} owns the board, move history, side to move, and the small
+ * amount of historical state required by castling and en passant.
  */
 public class Game {
 
@@ -29,19 +31,39 @@ public class Game {
 
     private Color sideToMove;
 
+    // Four FEN castling-right bits. A right is removed permanently when its
+    // king or rook moves, or when that rook is captured on its home square.
+    static final int WHITE_KING_SIDE = 1;
+    static final int WHITE_QUEEN_SIDE = 1 << 1;
+    static final int BLACK_KING_SIDE = 1 << 2;
+    static final int BLACK_QUEEN_SIDE = 1 << 3;
+    static final int ALL_CASTLING_RIGHTS = WHITE_KING_SIDE | WHITE_QUEEN_SIDE
+            | BLACK_KING_SIDE | BLACK_QUEEN_SIDE;
+
+    private record RuleState(int castlingRights, Position enPassantTarget) {}
+
+    private RuleState ruleState;
+    private final List<RuleState> previousRuleStates = new ArrayList<>();
+
     /**
      * Starts a game from the standard opening position.
      */
     public Game() {
-        this(BoardFactory.standard(), Color.WHITE);
+        this(BoardFactory.standard(), Color.WHITE, ALL_CASTLING_RIGHTS, null);
     }
 
     /**
      * Starts a game from a given position — used by tests and FEN loading.
      */
     public Game(Board board, Color sideToMove) {
+        this(board, sideToMove, 0, null);
+    }
+
+    /** Starts from a complete FEN position, including its rule history fields. */
+    Game(Board board, Color sideToMove, int castlingRights, Position enPassantTarget) {
         this.board = board;
         this.sideToMove = sideToMove;
+        this.ruleState = new RuleState(castlingRights, enPassantTarget);
     }
 
     public Board board() {
@@ -50,6 +72,15 @@ public class Game {
 
     public Color sideToMove() {
         return sideToMove;
+    }
+
+    /** The square a pawn just crossed, available for en passant this turn. */
+    public Position enPassantTarget() {
+        return ruleState.enPassantTarget();
+    }
+
+    boolean hasCastlingRight(int right) {
+        return (ruleState.castlingRights() & right) != 0;
     }
 
     /**
@@ -63,15 +94,11 @@ public class Game {
     }
 
     /**
-     * Every move the side to move may play right now.
-     *
-     * <p>At M3 "legal" means the right colour and the right geometry: every
-     * pseudo-legal move of every piece belonging to {@link #sideToMove()}. King
-     * safety arrives in M5 and tightens this method without changing its name
-     * or its callers.
+     * Every move the side to move may play right now, including special moves
+     * whose availability depends on the game's history.
      */
     public List<Move> legalMoves() {
-        return MoveGenerator.legalMoves(board, sideToMove);
+        return MoveGenerator.legalMoves(this);
     }
 
     /**
@@ -105,8 +132,10 @@ public class Game {
             throw new IllegalArgumentException("Not a legal move: "+ move);
         }
 
+        previousRuleStates.add(ruleState);
         board.apply(move);
         history.add(move);
+        updateRuleState(move);
         sideToMove = sideToMove.opposite();
     }
 
@@ -122,6 +151,7 @@ public class Game {
             board.undo(history.get(history.size()-1));
             history.remove(history.size()-1);
             sideToMove = sideToMove.opposite();
+            ruleState = previousRuleStates.remove(previousRuleStates.size() - 1);
             return lastMove;
             
         }
@@ -129,7 +159,47 @@ public class Game {
     }
 
     public GameStatus status(){
-        return MoveGenerator.status(board, sideToMove);
+        boolean inCheck = MoveGenerator.isInCheck(board, sideToMove);
+        if (inCheck) {
+            return legalMoves().isEmpty() ? GameStatus.CHECKMATE : GameStatus.CHECK;
+        }
+        return legalMoves().isEmpty() ? GameStatus.STALEMATE : GameStatus.IN_PROGRESS;
+    }
+
+    /** Updates the historical rights that cannot be reconstructed from a board. */
+    private void updateRuleState(Move move) {
+        int rights = ruleState.castlingRights();
+        Color movedColor = move.moved().color();
+
+        if (move.moved().type() == PieceType.KING) {
+            rights &= movedColor == Color.WHITE
+                    ? ~(WHITE_KING_SIDE | WHITE_QUEEN_SIDE)
+                    : ~(BLACK_KING_SIDE | BLACK_QUEEN_SIDE);
+        }
+        if (move.moved().type() == PieceType.ROOK) {
+            rights &= ~rookRight(move.from(), movedColor);
+        }
+        if (move.captured() != null
+                && move.captured().type() == PieceType.ROOK) {
+            rights &= ~rookRight(move.to(), move.captured().color());
+        }
+
+        Position enPassantTarget = null;
+        if (move.moved().type() == PieceType.PAWN
+                && Math.abs(move.to().rank() - move.from().rank()) == 2) {
+            enPassantTarget = new Position(move.from().file(),
+                    (move.from().rank() + move.to().rank()) / 2);
+        }
+        ruleState = new RuleState(rights, enPassantTarget);
+    }
+
+    /** Returns the castling-right bit associated with a rook's original square. */
+    private static int rookRight(Position square, Color color) {
+        if (color == Color.WHITE && square.rank() == 0 && square.file() == 7) return WHITE_KING_SIDE;
+        if (color == Color.WHITE && square.rank() == 0 && square.file() == 0) return WHITE_QUEEN_SIDE;
+        if (color == Color.BLACK && square.rank() == 7 && square.file() == 7) return BLACK_KING_SIDE;
+        if (color == Color.BLACK && square.rank() == 7 && square.file() == 0) return BLACK_QUEEN_SIDE;
+        return 0;
     }
 
     public boolean isGameOver(){

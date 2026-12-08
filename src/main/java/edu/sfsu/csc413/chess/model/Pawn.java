@@ -112,4 +112,9 @@ public boolean attacks(Board board, Position from, Position target) {
         return target.rank() - from.rank() == color().pawnDirection()
                 && Math.abs(target.file() - from.file()) == 1;
     }
+
+public boolean enPassantCheck(Board board, Position from, Position target){
+    return true;
+}
+
 }

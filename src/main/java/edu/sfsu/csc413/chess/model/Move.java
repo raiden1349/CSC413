@@ -3,44 +3,53 @@ package edu.sfsu.csc413.chess.model;
 /**
  * A single move: which piece went where, and what happened as a result.
  *
- * <p>A move records enough information to be <em>undone</em>. That is why
- * {@code captured} is stored here rather than being recomputed later — once the
- * move has been applied, the board no longer knows what used to stand on the
- * destination square. In Week 10 this record becomes the payload of the Command
- * pattern, and {@code captured} is exactly what makes {@code undo()} possible.
+ * <p>A move records enough information to be undone. The special-move flags
+ * distinguish en passant (where the captured pawn is not on {@code to}) and
+ * castling (where a rook moves as well as the king). The five-argument
+ * constructor is retained for the ordinary moves used by earlier milestones.
  *
- * <p>Fields other than {@code from}, {@code to}, and {@code moved} are optional:
- * {@code captured} and {@code promotesTo} are {@code null} when they do not
- * apply. Use the static factory methods below rather than the canonical
- * constructor; they read better at the call site and document intent.
- *
- * @param from        the square the piece left
- * @param to          the square the piece arrived on
- * @param moved       the piece that moved
- * @param captured    the piece removed by this move, or null for a quiet move
- * @param promotesTo  the type a pawn became, or null if this is not a promotion
+ * @param from       the square the piece left
+ * @param to         the square the piece arrived on
+ * @param moved      the piece that moved
+ * @param captured   the piece removed by this move, or null for a quiet move
+ * @param promotesTo the type a pawn became, or null if this is not a promotion
+ * @param enPassant  whether this is an en-passant capture
+ * @param castle     whether this is a castling move
  */
-    public record Move(Position from, Position to, Piece moved, Piece captured, PieceType promotesTo) {
+public record Move(Position from, Position to, Piece moved, Piece captured,
+                   PieceType promotesTo, boolean enPassant, boolean castle) {
 
-    /**
-     * A move to an empty square.
-     */
+    /** Keeps the original constructor available to existing code and tests. */
+    public Move(Position from, Position to, Piece moved, Piece captured,
+                PieceType promotesTo) {
+        this(from, to, moved, captured, promotesTo, false, false);
+    }
+
+    /** A move to an empty square. */
     public static Move quiet(Position from, Position to, Piece moved) {
-        return new Move (from, to, moved, null, null);
+        return new Move(from, to, moved, null, null);
     }
 
-    /**
-     * A move that removes an enemy piece from the destination square.
-     */
+    /** A move that removes an enemy piece from the destination square. */
     public static Move capture(Position from, Position to, Piece moved, Piece captured) {
-        return new Move (from, to, moved, captured, null );
+        return new Move(from, to, moved, captured, null);
     }
 
-    /**
-     * A pawn reaching the far rank and becoming {@code promotesTo}.
-     */
-    public static Move promotion(Position from, Position to, Piece moved, Piece captured, PieceType promotesTo) {
-        return new Move (from, to, moved, captured, promotesTo);
+    /** A pawn reaching the far rank and becoming {@code promotesTo}. */
+    public static Move promotion(Position from, Position to, Piece moved,
+                                 Piece captured, PieceType promotesTo) {
+        return new Move(from, to, moved, captured, promotesTo);
+    }
+
+    /** An en-passant capture; {@code captured} is beside, not on, {@code to}. */
+    public static Move enPassantCapture(Position from, Position to,
+                                        Piece moved, Piece captured) {
+        return new Move(from, to, moved, captured, null, true, false);
+    }
+
+    /** A castle written as the king's two-square move. */
+    public static Move castle(Position from, Position to, Piece king) {
+        return new Move(from, to, king, null, null, false, true);
     }
 
     public boolean isCapture() {
@@ -51,19 +60,21 @@ package edu.sfsu.csc413.chess.model;
         return promotesTo != null;
     }
 
-    /**
-     * This move in the long algebraic notation the console UI reads and writes,
-     * e.g. {@code "e2e4"} or {@code "e7e8q"} for a promotion.
-     */
+    public boolean isEnPassant() {
+        return enPassant;
+    }
+
+    public boolean isCastle() {
+        return castle;
+    }
+
+    /** Long algebraic notation, e.g. {@code e2e4}, {@code e5d6}, or {@code e1g1}. */
     @Override
     public String toString() {
-        if (isPromotion()){
-
-            return this.from.toString() + this.to.toString() + String.valueOf(promotesTo.symbol()).toLowerCase();
+        if (isPromotion()) {
+            return from.toString() + to.toString()
+                    + String.valueOf(promotesTo.symbol()).toLowerCase();
         }
-        else
-        {
-            return this.from.toString() + this.to.toString();
-        }
+        return from.toString() + to.toString();
     }
 }

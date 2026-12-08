@@ -5,116 +5,182 @@ import java.util.List;
 
 import edu.sfsu.csc413.chess.model.Board;
 import edu.sfsu.csc413.chess.model.Color;
+import edu.sfsu.csc413.chess.model.King;
 import edu.sfsu.csc413.chess.model.Move;
+import edu.sfsu.csc413.chess.model.Pawn;
+import edu.sfsu.csc413.chess.model.Piece;
+import edu.sfsu.csc413.chess.model.PieceType;
 import edu.sfsu.csc413.chess.model.Position;
+import edu.sfsu.csc413.chess.model.Rook;
 
-/**
- * Generates the moves a side may play in a given position.
- *
- * <p>This class exists because of a question no single piece can answer. A
- * piece knows how it moves; it does not know the rule that applies to every
- * piece at once: <strong>you may not leave your own king attacked.</strong>
- * That rule needs the whole board, and it arrives in M5. This week the class
- * is where the generation loop lives, moved out of {@code Game}, so that when
- * the rule arrives it has a home.
- *
- * <p>Notice what this class is not. It holds no state: no board, no side to
- * move, no history. Everything it needs arrives as a parameter, so its methods
- * are {@code static} and it cannot be instantiated. Ask it the same question
- * about the same board twice and you get the same answer.
- *
- * <p>Nothing outside the {@code engine} package needs this class. The view and
- * {@code Main} talk to {@link Game}, which decides what "legal" means. That is
- * why one of the two methods below has no access modifier.
- */
+/** Generates the moves a side may play in a given position. */
 public final class MoveGenerator {
 
     private MoveGenerator() {
     }
 
     /**
-     * Every move {@code color} may legally play in the given position.
-     *
-     * <p>At M4 this is {@link #pseudoLegalMoves} unfiltered: the right colour
-     * and the right geometry. M5 adds the one global rule, king safety, here
-     * and only here. {@code Game.legalMoves()} calls this and does not change
-     * when it tightens.
+     * Every move the current player may legally play, including moves whose
+     * availability depends on the game's history (castling and en passant).
      */
-    public static List<Move> legalMoves(Board board, Color color) {
-        List<Move> initialList = pseudoLegalMoves(board, color);
-        List<Move> newList = new ArrayList<>();
-        for (Move move : initialList){
-            board.apply(move);
-            boolean check = isInCheck(board, color);
-            board.undo(move);
-            if (!check){
-                newList.add(move);
-            }
-        }
-        return newList; 
-        /*return pseudoLegalMoves(board, color); */
-        /*throw new UnsupportedOperationException("M4: implement MoveGenerator.legalMoves");*/
+    public static List<Move> legalMoves(Game game) {
+        Board board = game.board();
+        Color color = game.sideToMove();
+        List<Move> moves = pseudoLegalMoves(board, color);
+        moves.addAll(enPassantMoves(game));
+        moves.addAll(castlingMoves(game));
+        return filterLegalMoves(board, color, moves);
     }
 
     /**
-     * Every geometrically possible move for {@code color}, king safety aside.
-     *
-     * <p>This is the loop from session 6 §3 and M3's {@code Game.legalMoves()},
-     * moved here unchanged. Note how little it knows: it never asks what kind
-     * of piece it is looking at. It asks each piece for its own moves.
-     *
-     * <p>Package-private on purpose. Only {@code Game} and this class's tests,
-     * both in {@code engine}, may call it. A view that wants the moves asks
-     * {@code Game}.
+     * The board-only entry point retained for earlier tests and callers. It
+     * cannot offer historical moves because a Board alone has no game state.
      */
+    public static List<Move> legalMoves(Board board, Color color) {
+        return filterLegalMoves(board, color, pseudoLegalMoves(board, color));
+    }
+
+    /** Filters pseudo-legal moves by applying each move and checking king safety. */
+    private static List<Move> filterLegalMoves(Board board, Color color, List<Move> candidates) {
+        List<Move> legal = new ArrayList<>();
+        for (Move move : candidates) {
+            board.apply(move);
+            boolean leavesKingInCheck = isInCheck(board, color);
+            board.undo(move);
+            if (!leavesKingInCheck) {
+                legal.add(move);
+            }
+        }
+        return legal;
+    }
+
+    /** Every geometrically possible move for {@code color}, king safety aside. */
     static List<Move> pseudoLegalMoves(Board board, Color color) {
         List<Move> moves = new ArrayList<>();
-        for (Position from : board.positionsOf(color))
-        {
+        for (Position from : board.positionsOf(color)) {
             moves.addAll(board.pieceAt(from).pseudoLegalMoves(board, from));
         }
         return moves;
     }
 
-    /* Returns true if the the current position of the color given king is in check. */
-    public static boolean isInCheck(Board board, Color color){
-        if(board.kingPosition(color)!=null){
-            return isAttacked(board, board.kingPosition(color), color.opposite());
+    /** Adds an en-passant capture only when the FEN/game target permits it now. */
+    private static List<Move> enPassantMoves(Game game) {
+        List<Move> moves = new ArrayList<>();
+        Position target = game.enPassantTarget();
+        if (target == null || !game.board().isEmpty(target)) {
+            return moves;
         }
-        return false;
+
+        Board board = game.board();
+        Color movingColor = game.sideToMove();
+        int direction = movingColor.pawnDirection();
+        Position capturedSquare = target.offsetOrNull(0, -direction);
+        if (capturedSquare == null) {
+            return moves;
+        }
+        Piece captured = board.pieceAt(capturedSquare);
+        if (captured == null || captured.type() != PieceType.PAWN
+                || captured.color() != movingColor.opposite()) {
+            return moves;
+        }
+
+        for (int fileDelta : new int[] {-1, 1}) {
+            Position from = capturedSquare.offsetOrNull(fileDelta, 0);
+            if (from == null) {
+                continue;
+            }
+            Piece pawn = board.pieceAt(from);
+            if (pawn instanceof Pawn && pawn.color() == movingColor) {
+                moves.add(Move.enPassantCapture(from, target, pawn, captured));
+            }
+        }
+        return moves;
     }
 
-    /* Returns true if a given color attacker attacks a Position object target.  */
-    
-    public static boolean isAttacked(Board board, Position target, Color attacker){
-        List<Position> colorPieces = board.positionsOf(attacker);
-        for (Position piece : colorPieces){
-            if (board.pieceAt(piece).attacks(board, piece, target))
-            {
+    /** Adds castles whose rights, path, rook, and king-safety conditions hold. */
+    private static List<Move> castlingMoves(Game game) {
+        List<Move> moves = new ArrayList<>();
+        Board board = game.board();
+        Color color = game.sideToMove();
+        int rank = color == Color.WHITE ? 0 : 7;
+        int kingSideRight = color == Color.WHITE
+                ? Game.WHITE_KING_SIDE : Game.BLACK_KING_SIDE;
+        int queenSideRight = color == Color.WHITE
+                ? Game.WHITE_QUEEN_SIDE : Game.BLACK_QUEEN_SIDE;
+        Position kingFrom = new Position(4, rank);
+        Piece king = board.pieceAt(kingFrom);
+
+        if (!(king instanceof King) || king.color() != color
+                || isAttacked(board, kingFrom, color.opposite())) {
+            return moves;
+        }
+
+        if (game.hasCastlingRight(kingSideRight)
+                && board.pieceAt(new Position(7, rank)) instanceof Rook rook
+                && rook.color() == color
+                && board.isEmpty(new Position(5, rank))
+                && board.isEmpty(new Position(6, rank))
+                && kingCanSafelyCross(board, kingFrom, new Position(5, rank), king,
+                                      color.opposite())
+                && kingCanSafelyCross(board, kingFrom, new Position(6, rank), king,
+                                      color.opposite())) {
+            moves.add(Move.castle(kingFrom, new Position(6, rank), king));
+        }
+
+        if (game.hasCastlingRight(queenSideRight)
+                && board.pieceAt(new Position(0, rank)) instanceof Rook rook
+                && rook.color() == color
+                && board.isEmpty(new Position(1, rank))
+                && board.isEmpty(new Position(2, rank))
+                && board.isEmpty(new Position(3, rank))
+                && kingCanSafelyCross(board, kingFrom, new Position(3, rank), king,
+                                      color.opposite())
+                && kingCanSafelyCross(board, kingFrom, new Position(2, rank), king,
+                                      color.opposite())) {
+            moves.add(Move.castle(kingFrom, new Position(2, rank), king));
+        }
+        return moves;
+    }
+
+    /**
+     * Tests a king square with the king temporarily moved there. Moving it
+     * matters: otherwise the king on its starting square could hide a sliding
+     * attack on the square it is about to cross.
+     */
+    private static boolean kingCanSafelyCross(Board board, Position from,
+                                               Position to, Piece king,
+                                               Color attacker) {
+        board.place(from, null);
+        board.place(to, king);
+        boolean safe = !isAttacked(board, to, attacker);
+        board.place(to, null);
+        board.place(from, king);
+        return safe;
+    }
+
+    /** True if the given color's king is currently attacked. */
+    public static boolean isInCheck(Board board, Color color) {
+        Position king = board.kingPosition(color);
+        return king != null && isAttacked(board, king, color.opposite());
+    }
+
+    /** True if any piece of {@code attacker} attacks {@code target}. */
+    public static boolean isAttacked(Board board, Position target, Color attacker) {
+        for (Position from : board.positionsOf(attacker)) {
+            if (board.pieceAt(from).attacks(board, from, target)) {
                 return true;
             }
         }
         return false;
     }
 
-    public static GameStatus status(Board board, Color sideToMove){
-        if (isInCheck(board, sideToMove)){
-            if (legalMoves(board, sideToMove).isEmpty()){
-                return GameStatus.CHECKMATE;
-            }
-            else{
-                return GameStatus.CHECK;
-            }
+    /** Board-only status API retained for existing tests. */
+    public static GameStatus status(Board board, Color sideToMove) {
+        if (isInCheck(board, sideToMove)) {
+            return legalMoves(board, sideToMove).isEmpty()
+                    ? GameStatus.CHECKMATE : GameStatus.CHECK;
         }
-        else{
-            if (legalMoves(board, sideToMove).isEmpty()){
-                return GameStatus.STALEMATE;
-            }
-            else{
-                return GameStatus.IN_PROGRESS;
-            }
-        }
-        /*throw new UnsupportedOperationException("M6: Implement MoveGenerator.GameStatus()");*/
+        return legalMoves(board, sideToMove).isEmpty()
+                ? GameStatus.STALEMATE : GameStatus.IN_PROGRESS;
     }
-
 }

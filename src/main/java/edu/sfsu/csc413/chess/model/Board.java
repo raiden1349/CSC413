@@ -63,37 +63,54 @@ public class Board {
         return text.toString();
     }
 
-    public void apply(Move move){
-        this.squares[move.from().file()][move.from().rank()] = null;
-        if (move.promotesTo()!=null){
-            switch (move.promotesTo()){
-                case PieceType.QUEEN:
-                    Queen promotedQueen = new Queen(move.moved().color());
-                    this.squares[move.to().file()][move.to().rank()] = promotedQueen;
-                    break;
-                case PieceType.BISHOP:
-                    Bishop promotedBishop = new Bishop(move.moved().color());
-                    this.squares[move.to().file()][move.to().rank()] = promotedBishop;
-                    break;
-                case PieceType.ROOK:
-                    Rook promotedRook = new Rook(move.moved().color());
-                    this.squares[move.to().file()][move.to().rank()] = promotedRook;
-                    break;
-                case PieceType.KNIGHT:
-                    Knight promotedKnight = new Knight(move.moved().color());
-                    this.squares[move.to().file()][move.to().rank()] = promotedKnight;
-                    break;
+    public void apply(Move move) {
+        squares[move.from().file()][move.from().rank()] = null;
+
+        if (move.isEnPassant()) {
+            // The captured pawn is on the rank the moving pawn started from.
+            squares[move.to().file()][move.from().rank()] = null;
+        }
+
+        if (move.isCastle()) {
+            int rank = move.from().rank();
+            boolean kingSide = move.to().file() > move.from().file();
+            Position rookFrom = new Position(kingSide ? 7 : 0, rank);
+            Position rookTo = new Position(kingSide ? 5 : 3, rank);
+            squares[rookTo.file()][rookTo.rank()] = squares[rookFrom.file()][rookFrom.rank()];
+            squares[rookFrom.file()][rookFrom.rank()] = null;
+        }
+
+        if (move.promotesTo() != null) {
+            switch (move.promotesTo()) {
+                case PieceType.QUEEN -> squares[move.to().file()][move.to().rank()] = new Queen(move.moved().color());
+                case PieceType.BISHOP -> squares[move.to().file()][move.to().rank()] = new Bishop(move.moved().color());
+                case PieceType.ROOK -> squares[move.to().file()][move.to().rank()] = new Rook(move.moved().color());
+                case PieceType.KNIGHT -> squares[move.to().file()][move.to().rank()] = new Knight(move.moved().color());
+                default -> throw new IllegalArgumentException("Invalid promotion type: " + move.promotesTo());
             }
+        } else {
+            squares[move.to().file()][move.to().rank()] = move.moved();
         }
-        else{
-            this.squares[move.to().file()][move.to().rank()] = move.moved();
-        }
-        
     }
 
-    public void undo(Move move){
-        this.squares[move.to().file()][move.to().rank()]= move.captured();
-        this.squares[move.from().file()][move.from().rank()] = move.moved();
+    public void undo(Move move) {
+        if (move.isCastle()) {
+            int rank = move.from().rank();
+            boolean kingSide = move.to().file() > move.from().file();
+            Position rookFrom = new Position(kingSide ? 7 : 0, rank);
+            Position rookTo = new Position(kingSide ? 5 : 3, rank);
+            squares[rookFrom.file()][rookFrom.rank()] = squares[rookTo.file()][rookTo.rank()];
+            squares[rookTo.file()][rookTo.rank()] = null;
+        }
+
+        if (move.isEnPassant()) {
+            squares[move.to().file()][move.to().rank()] = null;
+            squares[move.from().file()][move.from().rank()] = move.moved();
+            squares[move.to().file()][move.from().rank()] = move.captured();
+        } else {
+            squares[move.to().file()][move.to().rank()] = move.captured();
+            squares[move.from().file()][move.from().rank()] = move.moved();
+        }
     }
 
     /* Returns a Position object for where the king is on the board, based on the color. If there is no king, return a null object. */
